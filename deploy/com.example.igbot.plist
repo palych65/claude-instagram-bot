@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  macOS launchd service template for running the bot 24/7 with auto-restart.
+
+  1. Edit the paths below to point at where you cloned the repo.
+  2. IMPORTANT: do NOT place the project in a TCC-protected folder
+     (Desktop / Documents / Downloads) - launchd cannot read those. Use e.g.
+     ~/apps/igbot.
+  3. Copy to ~/Library/LaunchAgents/ and load:
+       launchctl load ~/Library/LaunchAgents/com.example.igbot.plist
+  4. Restart after code changes:
+       launchctl kickstart -k gui/$(id -u)/com.example.igbot
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.example.igbot</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/YOU/apps/igbot/.venv/bin/python</string>
+        <string>-u</string>
+        <string>app.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/YOU/apps/igbot</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/YOU/apps/igbot/logs/bot.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/YOU/apps/igbot/logs/bot.log</string>
+</dict>
+</plist>

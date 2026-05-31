@@ -1,0 +1,41 @@
+# ---- Secrets & credentials (NEVER commit) ----
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*secret*
+*token*
+credentials*
+
+# ---- Personal / business data ----
+style_guide.md          # your real voice, pricing, client examples (keep private)
+state.json              # real client conversations
+state.tmp
+*.pdf                   # strategy docs etc.
+data/
+exports/
+
+# ---- Logs (may contain client messages) ----
+logs/
+*.log
+
+# ---- Python ----
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Editor / OS ----
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# ---- Claude / local tooling ----
+.claude/
