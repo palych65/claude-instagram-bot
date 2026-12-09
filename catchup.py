@@ -1,11 +1,13 @@
 """Catch up on existing unreplied Instagram DMs.
 
-Fetches recent conversations, finds threads where the CLIENT sent the last
-message (i.e. you haven't replied), drafts a reply in your configured voice for
-the relevant ones, and prints them for review.
+Fetches recent conversations, finds threads where the CLIENT sent the last message (i.e.
+you haven't replied), drafts a reply in your voice for the relevant ones, and prints them
+for review. Threads whose last message was an automatic reply from their account are
+skipped.
 
-SAFE BY DEFAULT: running it just lists + drafts. It NEVER sends unless you pass
---send.
+SAFE BY DEFAULT: running it just lists + drafts. It NEVER sends unless you pass --send.
+Instagram only lets you reply within 24 hours of their last message, so older threads
+will fail to send.
 
 Usage:
   python catchup.py              # list unreplied threads + show drafts (no sending)
@@ -13,21 +15,26 @@ Usage:
   python catchup.py --limit 30   # how many recent conversations to scan (default 25)
 """
 from __future__ import annotations
+
+import logging
 import os
+import re
 import sys
 import time
-import logging
+
 import requests
 from dotenv import load_dotenv
 
-from agent import reply as agent_reply
-
 load_dotenv(override=True)
+
+import autoreply  # noqa: E402
+from agent import reply as agent_reply  # noqa: E402
+
 logging.basicConfig(level=logging.WARNING)
 
 TOKEN = os.environ["PAGE_ACCESS_TOKEN"]
 IG_ID = os.environ["IG_BUSINESS_ID"]
-GRAPH = "https://graph.instagram.com/v21.0"
+GRAPH = f"https://graph.instagram.com/{os.environ.get('GRAPH_VERSION', 'v21.0')}"
 
 
 def _get(path: str, params: dict) -> dict:
@@ -49,35 +56,36 @@ def list_conversations(limit: int) -> list:
     return data.get("data", [])
 
 
-def analyse(conv: dict):
+def analyse(conv: dict) -> dict | None:
     """Return info about an unreplied, text-bearing thread, or None to skip."""
     msgs = (conv.get("messages") or {}).get("data") or []
     if not msgs:
         return None
-    # IG returns newest first.
-    newest = msgs[0]
+    newest = msgs[0]                      # IG returns newest first
     sender = (newest.get("from") or {}).get("id")
-    if not sender:
+    if not sender or sender == IG_ID:     # we sent the most recent message: already handled
         return None
-    # If WE sent the most recent message, it's already handled.
-    if sender == IG_ID:
-        return None
-    # Build chronological history (oldest -> newest) for the agent.
     history = []
-    for m in reversed(msgs):
+    for m in reversed(msgs):              # chronological (oldest -> newest) for the agent
         body = (m.get("message") or "").strip()
         if not body:
             continue
         role = "assistant" if (m.get("from") or {}).get("id") == IG_ID else "user"
-        history.append({"role": role, "content": body})
+        # IG writes "+0000"; Python 3.9 reads only "+00:00". The times let the reply spot an
+        # instant automatic reply.
+        ts = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", m.get("created_time") or "")
+        history.append({"role": role, "content": body, "ts": ts})
     if not history or history[-1]["role"] != "user":
         return None
     client = (newest.get("from") or {})
+    auto, why = autoreply.looks_automated(history[:-1], history[-1]["content"],
+                                          now=autoreply._when(history[-1]["ts"]))
     return {
         "sender_id": sender,
         "username": client.get("username") or sender[-6:],
         "history": history,
         "last_msg": history[-1]["content"],
+        "automated": why if auto else "",
     }
 
 
@@ -96,13 +104,18 @@ def main():
         print("No conversations returned (check token/permissions).")
         return
 
-    drafts = []
-    skipped_off_topic = []
+    drafts, skipped_off_topic, skipped_auto = [], [], []
     for conv in convs:
         info = analyse(conv)
         if not info:
             continue
+        if info["automated"]:
+            skipped_auto.append((info["username"], info["last_msg"], info["automated"]))
+            continue
         result = agent_reply(info["history"])
+        if result.get("automated"):
+            skipped_auto.append((info["username"], info["last_msg"], result.get("reason")))
+            continue
         if result.get("off_topic"):
             skipped_off_topic.append((info["username"], info["last_msg"], result.get("reason")))
             continue
@@ -111,44 +124,45 @@ def main():
         drafts.append((info, result))
 
     print(f"Found {len(drafts)} relevant unreplied thread(s).")
-    if skipped_off_topic:
-        print(f"Skipped {len(skipped_off_topic)} as not relevant enquiries.\n")
-
     for i, (info, result) in enumerate(drafts, 1):
         print("=" * 70)
         print(f"[{i}] @{info['username']}")
         print(f"    THEY SAID:  {info['last_msg'][:160]}")
         print(f"    DRAFT REPLY: {result['reply']}")
         if result.get("needs_human"):
-            print(f"    flagged: {result.get('reason')}")
+            print(f"    ⚠️  flagged: {result.get('reason')}")
     print("=" * 70)
 
     if skipped_off_topic:
-        print("\nSkipped (not relevant, would be flagged):")
+        print("\nSkipped (not a relevant enquiry, would be flagged to you):")
         for name, last, reason in skipped_off_topic:
             print(f"  @{name}: {last[:60]!r}  ({reason})")
+    if skipped_auto:
+        print("\nSkipped (an automatic reply from their account, waiting for a person):")
+        for name, last, why in skipped_auto:
+            print(f"  @{name}: {last[:60]!r}  ({why})")
 
     if not send:
         print("\nDRY RUN. Nothing sent. Re-run with --send to deliver the drafts above.")
         return
 
     print(f"\n--send given: delivering {len(drafts)} drafts...")
-    from state import record_message, set_flag
+    import igsend
     import notify
+    from state import get_user, record_message, set_flag
     for info, result in drafts:
-        url = f"{GRAPH}/{IG_ID}/messages"
-        body = {"recipient": {"id": info["sender_id"]}, "message": {"text": result["reply"]}}
-        r = requests.post(url, params={"access_token": TOKEN}, json=body, timeout=10)
-        if r.ok:
+        ok, err, _ = igsend.send_text(info["sender_id"], result["reply"])
+        if ok:
             print(f"  sent to @{info['username']}")
-            # seed state so the live bot continues this thread naturally
-            for m in info["history"]:
-                record_message(info["sender_id"], m["role"], m["content"])
+            # Seed state so the live bot continues this thread naturally.
+            if not get_user(info["sender_id"]):
+                for m in info["history"]:
+                    record_message(info["sender_id"], m["role"], m["content"])
             record_message(info["sender_id"], "assistant", result["reply"])
             set_flag(info["sender_id"], "username", info["username"])
             notify.mirror(info["username"], "Bot (catch-up)", result["reply"])
         else:
-            print(f"  FAILED @{info['username']}: {r.status_code} {r.text[:120]}")
+            print(f"  FAILED @{info['username']}: {err[:160]}")
         time.sleep(1)
     print("done.")
 
