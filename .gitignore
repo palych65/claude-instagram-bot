@@ -1,3 +1,6 @@
+# NOTE: gitignore has no trailing comments. "file.md   # why" ignores nothing,
+# so every comment below sits on its own line.
+
 # ---- Secrets & credentials (NEVER commit) ----
 .env
 .env.*
@@ -6,13 +9,25 @@
 *.pem
 *secret*
 *token*
+!igtoken.py
 credentials*
 
 # ---- Personal / business data ----
-style_guide.md          # your real voice, pricing, client examples (keep private)
-state.json              # real client conversations
+# your real voice, pricing, client examples
+style_guide.md
+# how you work, step by step
+process_guide.md
+# a transcript of your own voice note
+voice_note.md
+# real client conversations
+state.json
 state.tmp
-*.pdf                   # strategy docs etc.
+# generated voice notes (your cloned voice)
+voice_notes/
+*.wav
+*.m4a
+# strategy docs etc.
+*.pdf
 data/
 exports/
 
